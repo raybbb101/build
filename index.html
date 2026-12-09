@@ -1,0 +1,536 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>箱庭ビルダー</title>
+<meta name="claude:search" content="A 3D diorama builder where you place rocks, bushes, flower beds and lakes on a flat lawn, then drag any of the four corners to resize them freely. Models change count and layout with their size, and a new or resized object grows around anything already placed instead of covering it. Realistic lighting with reflective animated water, like a cozy garden or city builder.">
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Zen+Maru+Gothic:wght@500;700&display=swap" rel="stylesheet">
+<style>
+/* VOICE: calm, cozy, a garden you tend.
+   IDEA: a hakoniwa (miniature garden tray); tools rest in a dark lacquer tray.
+   PICTURE: the live 3D diorama fills the screen; UI floats on top in translucent lacquer panels.
+   COLOUR and TYPE: lawn green world, lacquer black-green panels, vermilion accent; Zen Maru Gothic.
+   LAYOUT: full-bleed canvas, slim top bar, bottom dock with tools / items / selection; stacks on phones. */
+:root{color-scheme:light dark;--panel:rgba(20,28,22,.84);--line:rgba(255,255,255,.12);--ink:#f3efe4;--mute:#b9c2b2;--acc:#d6452f;--acc2:#f0b24a}
+*{box-sizing:border-box;min-width:0}
+html,body{margin:0;height:100%;overflow:hidden;background:#b7d3df;color:var(--ink);font:15px/1.5 "Zen Maru Gothic",system-ui,sans-serif}
+#c{position:fixed;inset:0;width:100%;height:100%;display:block;touch-action:none}
+button{font:inherit;color:inherit;background:none;border:0;cursor:pointer}
+button:focus-visible{outline:2px solid var(--acc2);outline-offset:2px}
+.panel{background:var(--panel);backdrop-filter:blur(10px);-webkit-backdrop-filter:blur(10px);border:1px solid var(--line);border-radius:16px;box-shadow:0 10px 30px rgba(0,0,0,.25)}
+.top{position:fixed;top:12px;left:12px;right:12px;display:flex;gap:10px;align-items:center;justify-content:space-between;pointer-events:none}
+.top>*{pointer-events:auto}
+.brand{padding:8px 16px;display:flex;align-items:baseline;gap:10px}
+.brand h1{margin:0;font-size:19px;letter-spacing:.04em;white-space:nowrap}
+.brand span{color:var(--mute);font-size:13px}
+.tb{display:flex;gap:4px;padding:5px}
+.ib{min-width:44px;height:44px;border-radius:11px;padding:0 10px;font-size:14px;color:var(--mute);white-space:nowrap}
+.ib:hover{background:rgba(255,255,255,.08);color:var(--ink)}
+.dock{position:fixed;left:50%;bottom:12px;transform:translateX(-50%);width:min(900px,calc(100% - 24px));padding:10px;display:grid;grid-template-columns:auto minmax(0,1fr);gap:10px 14px;align-items:center}
+.tools{display:flex;flex-direction:column;gap:4px}
+.tool{display:flex;align-items:center;gap:8px;height:44px;padding:0 16px;border-radius:10px;color:var(--mute);font-weight:700}
+.tool[aria-pressed=true]{background:var(--acc);color:#fff}
+.tool kbd{font:12px system-ui;opacity:.7}
+.items{display:flex;gap:8px;overflow-x:auto;scroll-snap-type:x mandatory;padding-bottom:2px}
+.item{flex:none;width:88px;scroll-snap-align:start;border-radius:12px;padding:6px 4px;border:1px solid transparent;display:flex;flex-direction:column;align-items:center;gap:2px;font-size:13px;color:var(--mute)}
+.item img{width:66px;height:66px;display:block}
+.item:hover{background:rgba(255,255,255,.06)}
+.item[aria-pressed=true]{border-color:var(--acc2);background:rgba(240,178,74,.12);color:var(--ink)}
+.selbar{grid-column:1/-1;display:flex;flex-wrap:wrap;gap:8px;align-items:center;border-top:1px solid var(--line);padding-top:10px;min-height:48px}
+.selbar .what{font-weight:700;margin-right:auto}
+.selbar .what small{font-weight:500;color:var(--mute);margin-left:8px;font-size:13px}
+.chip{height:38px;padding:0 14px;border-radius:999px;border:1px solid var(--line);font-size:14px;white-space:nowrap}
+.chip:hover{background:rgba(255,255,255,.08)}
+.chip.del{border-color:rgba(214,69,47,.6);color:#ff9d8a}
+.hint{color:var(--mute);font-size:13px}
+#tip{position:fixed;left:50%;transform:translateX(-50%);bottom:calc(var(--dockh,190px) + 22px);padding:7px 14px;border-radius:999px;font-size:13px;white-space:nowrap;opacity:0;transition:opacity .2s;pointer-events:none}
+#tip.on{opacity:1}#tip.bad{background:rgba(150,30,20,.9)}
+.help{position:fixed;right:12px;top:76px;padding:10px 14px;font-size:12.5px;color:var(--mute);line-height:1.7;max-width:270px}
+.help b{color:var(--ink);font-weight:700}
+#loading{position:fixed;inset:0;display:grid;place-items:center;background:#b7d3df;color:#1c2b1f;font-size:17px;z-index:5;transition:opacity .4s}
+#loading .bar{width:220px;height:6px;border-radius:9px;background:rgba(0,0,0,.12);overflow:hidden;margin-top:10px}
+#loading .bar i{display:block;height:100%;width:0;background:var(--acc)}
+@media(max-width:700px){
+ .help{display:none}.brand{display:none}.top{justify-content:center}.tb{overflow-x:auto;max-width:100%}.ib{min-width:40px;padding:0 8px}
+ .dock{grid-template-columns:minmax(0,1fr);padding:8px;gap:8px}
+ .tools{flex-direction:row}.tool{flex:1;justify-content:center;padding:0 6px}.tool kbd{display:none}
+ .item{width:72px}.item img{width:52px;height:52px}
+ #tip{white-space:normal;width:calc(100% - 40px);text-align:center;border-radius:12px}
+}
+.arOnly{display:none}
+body.ar .arOnly{display:inline-block}body.ar .noAr{display:none!important}
+body.ar #c{visibility:hidden}body.ar,body.ar #ui{background:transparent}
+#ar{color:var(--ink);font-weight:700}
+@media(prefers-reduced-motion:reduce){#tip,#loading{transition:none}}
+</style>
+<script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"}}</script>
+</head>
+<body>
+<div id="loading"><div>箱庭を準備しています… <b id="pct">0%</b><div class="bar"><i id="bar"></i></div></div></div>
+<canvas id="c"></canvas>
+<div id="ui">
+<header class="top">
+  <div class="brand panel"><h1>箱庭ビルダー</h1><span>第2版 · 自然パーツ</span></div>
+  <div class="tb panel">
+    <button class="ib" id="ar" title="ARモード（Android Chrome）" hidden>AR</button>
+    <button class="ib arOnly" id="arPlace" title="箱庭を置き直す">置き直す</button>
+    <button class="ib arOnly" id="arSize" title="箱庭の大きさ">大きさ:中</button>
+    <button class="ib" id="undo" title="元に戻す (Ctrl+Z)">↶ 戻す</button>
+    <button class="ib" id="redo" title="やり直す (Ctrl+Y)">↷</button>
+    <button class="ib noAr" id="camL" title="視点を左へ回す (Q)">⟲</button>
+    <button class="ib noAr" id="camR" title="視点を右へ回す (E)">⟳</button>
+    <button class="ib noAr" id="clear" title="全部消す">リセット</button>
+    <button class="ib arOnly" id="arExit" title="ARを終わる">✕ 終了</button>
+  </div>
+</header>
+<aside class="help panel noAr">
+  <b>クリック</b> 1×1で置く / 置いた物を選ぶ<br>
+  <b>空き地をドラッグ</b> 好きな大きさで置く<br>
+  <b>四隅の○をドラッグ</b> サイズを自由に変更<br>
+  <b>選んだ物をドラッグ</b> 移動<br>
+  <b>右ドラッグ</b> 視点を回す　<b>ホイール</b> ズーム<br>
+  <b>Shift+右 / 中ドラッグ</b> 視点を移動<br>
+  <b>N</b> 別パターン　<b>Del</b> 削除　<b>Ctrl+Z</b> 戻す<br>
+  広げた物・あとから置いた物は、先にある物を<b>よけて</b>広がります。
+</aside>
+<div id="tip" class="panel"></div>
+<nav class="dock panel" id="dock">
+  <div class="tools" role="group" aria-label="ツール">
+    <button class="tool" data-mode="place" aria-pressed="true">置く <kbd>P</kbd></button>
+    <button class="tool" data-mode="erase" aria-pressed="false">消す <kbd>X</kbd></button>
+  </div>
+  <div class="items" id="items" role="group" aria-label="パーツ"></div>
+  <div class="selbar" id="selbar"></div>
+</nav>
+</div>
+<script type="module">
+import * as THREE from 'three';
+import {OrbitControls} from 'three/addons/controls/OrbitControls.js';
+import {GLTFLoader} from 'three/addons/loaders/GLTFLoader.js';
+import {Sky} from 'three/addons/objects/Sky.js';
+{
+const GRID=32, KEY='hakoniwa-v2', MAXS=10;
+const MODEL_URL=location.protocol==='file:'||/^(app\.local|localhost|127\.0\.0\.1)$|github\.io$/.test(location.hostname)?{}:{grass_ground:'/_blob/fb6943441a99383401a4a5ad8e8dd655',rock_boulder:'/_blob/c3f8c7132749528b957c97fbe834f21d',
+ rock_crag:'/_blob/e0c67462188c7851d098370718f43ec5',rock_stones:'/_blob/412d321d8fad83270806bd6deb19c7be',bush:'/_blob/29b6d9479085b5ba4d6843dd5f87d966',
+ flowers:'/_blob/ad5058887fbbee1a7d5123616685773b',lake:'/_blob/e95864f5a39a5c19633474935c349923'};
+const ITEMS=[
+ {id:'boulder',name:'丸石',file:'rock_boulder'},{id:'crag',name:'岩',file:'rock_crag'},
+ {id:'stones',name:'平石',file:'rock_stones'},{id:'bush',name:'茂み',file:'bush'},
+ {id:'flowers',name:'花畑',file:'flowers'},{id:'lake',name:'湖',file:'lake'}];
+const NAME=Object.fromEntries(ITEMS.map(i=>[i.id,i.name]));
+const $=s=>document.querySelector(s);
+
+// ---------- renderer / scene / light
+const canvas=$('#c');
+const renderer=new THREE.WebGLRenderer({canvas,antialias:true});
+renderer.setPixelRatio(Math.min(devicePixelRatio,2));
+renderer.shadowMap.enabled=true;renderer.shadowMap.type=THREE.PCFSoftShadowMap;
+renderer.toneMapping=THREE.ACESFilmicToneMapping;renderer.toneMappingExposure=.95;
+const scene=new THREE.Scene();
+scene.background=new THREE.Color(0xb7d3df);
+const cam=new THREE.OrthographicCamera(-1,1,1,-1,-200,400);
+const center=new THREE.Vector3(GRID/2,0,GRID/2);
+cam.position.copy(center).add(new THREE.Vector3(26,30,26));cam.zoom=2.6;
+const controls=new OrbitControls(cam,canvas);
+controls.target.copy(center);controls.enableDamping=true;
+controls.mouseButtons={LEFT:null,MIDDLE:THREE.MOUSE.PAN,RIGHT:THREE.MOUSE.ROTATE};
+controls.touches={ONE:null,TWO:THREE.TOUCH.DOLLY_ROTATE};
+controls.minZoom=.6;controls.maxZoom=8;controls.minPolarAngle=.3;controls.maxPolarAngle=1.25;controls.screenSpacePanning=false;
+const shiftPan=e=>{controls.mouseButtons.RIGHT=e.shiftKey?THREE.MOUSE.PAN:THREE.MOUSE.ROTATE};
+addEventListener('keydown',shiftPan);addEventListener('keyup',shiftPan);
+function resize(){const w=innerWidth,h=innerHeight,f=Math.max(10,9*h/w);if(!renderer.xr.isPresenting)renderer.setSize(w,h,false);
+ cam.left=-f*w/h;cam.right=f*w/h;cam.top=f;cam.bottom=-f;cam.updateProjectionMatrix();
+ document.documentElement.style.setProperty('--dockh',$('#dock').offsetHeight+'px')}
+addEventListener('resize',resize);
+const sunDir=new THREE.Vector3(-.7,.68,-.22).normalize();
+{const sky=new Sky();sky.scale.setScalar(1000);const u=sky.material.uniforms;
+ u.turbidity.value=3;u.rayleigh.value=1.2;u.mieCoefficient.value=.004;u.mieDirectionalG.value=.85;u.sunPosition.value.copy(sunDir);
+ const ss=new THREE.Scene();ss.add(sky);const pm=new THREE.PMREMGenerator(renderer);scene.environment=pm.fromScene(ss,0).texture;pm.dispose()}
+scene.environmentIntensity=.45;
+scene.add(new THREE.HemisphereLight(0xdfeeff,0x3f4f2a,.45));
+const sun=new THREE.DirectionalLight(0xfff0d6,3.4);
+sun.position.copy(center).addScaledVector(sunDir,40);sun.target.position.copy(center);
+sun.castShadow=true;sun.shadow.mapSize.set(4096,4096);
+Object.assign(sun.shadow.camera,{left:-25,right:25,top:25,bottom:-25,near:1,far:90});
+sun.shadow.bias=-.0004;sun.shadow.normalBias=.025;sun.shadow.radius=3;
+const world=new THREE.Group();scene.add(world);
+world.add(sun,sun.target);
+
+// ---------- shader helpers
+const NOISE=`float h2(vec2 p){return fract(sin(dot(p,vec2(127.1,311.7)))*43758.5453);}
+float vn(vec2 p){vec2 i=floor(p),f=fract(p);f=f*f*(3.-2.*f);return mix(mix(h2(i),h2(i+vec2(1,0)),f.x),mix(h2(i+vec2(0,1)),h2(i+vec2(1,1)),f.x),f.y);}
+float h3(vec3 p){return fract(sin(dot(p,vec3(127.1,311.7,74.7)))*43758.5453);}
+float vn3(vec3 p){vec3 i=floor(p),f=fract(p);f=f*f*(3.-2.*f);
+ return mix(mix(mix(h3(i),h3(i+vec3(1,0,0)),f.x),mix(h3(i+vec3(0,1,0)),h3(i+vec3(1,1,0)),f.x),f.y),
+ mix(mix(h3(i+vec3(0,0,1)),h3(i+vec3(1,0,1)),f.x),mix(h3(i+vec3(0,1,1)),h3(i+vec3(1,1,1)),f.x),f.y),f.z);}`;
+function wp(s){
+ s.vertexShader=s.vertexShader.replace('#include <common>','#include <common>\nvarying vec3 vWP;').replace('#include <worldpos_vertex>',
+ `#include <worldpos_vertex>
+ {vec4 q=vec4(transformed,1.);
+ #ifdef USE_INSTANCING
+ q=instanceMatrix*q;
+ #endif
+ vWP=(modelMatrix*q).xyz;}`);
+ s.fragmentShader=s.fragmentShader.replace('#include <common>','#include <common>\nvarying vec3 vWP;\n'+NOISE)}
+function groundMat(){const m=new THREE.MeshStandardMaterial({vertexColors:true,roughness:1});
+ m.onBeforeCompile=s=>{wp(s);s.fragmentShader=s.fragmentShader.replace('#include <color_fragment>',`#include <color_fragment>
+ float n=vn(vWP.xz*.12)*.6+vn(vWP.xz*.5)*.4; diffuseColor.rgb*=.9+.16*n;`)};return m}
+const gMat=groundMat();
+const rockMat=new THREE.MeshStandardMaterial({vertexColors:true,roughness:.92});
+rockMat.onBeforeCompile=s=>{wp(s);
+ s.fragmentShader=s.fragmentShader.replace('#include <color_fragment>',`#include <color_fragment>
+ float rn=vn3(vWP*7.)*.6+vn3(vWP*23.)*.4; diffuseColor.rgb*=.84+.3*rn;`)
+ .replace('#include <normal_fragment_maps>',`#include <normal_fragment_maps>
+ {float e=.03;vec3 P=vWP*16.;vec3 g=vec3(vn3(P+vec3(e,0,0))-vn3(P-vec3(e,0,0)),vn3(P+vec3(0,e,0))-vn3(P-vec3(0,e,0)),vn3(P+vec3(0,0,e))-vn3(P-vec3(0,0,e)))/(2.*e);
+ normal=normalize(normal-(viewMatrix*vec4(g,0.)).xyz*.05);}`)};
+const matte=new THREE.MeshStandardMaterial({vertexColors:true,roughness:.85,side:THREE.DoubleSide});
+const petalMat=new THREE.MeshStandardMaterial({vertexColors:true,roughness:.6,side:THREE.DoubleSide});
+let leafMat=null,leafDepth=null;
+
+// water: tileable procedural normal map + physically based reflections of the sky
+function waterNormals(N=256){const h=new Float32Array(N*N),TAU=Math.PI*2;let sd=7;const R=()=>(sd=(sd*16807)%2147483647)/2147483647;
+ const waves=[...Array(28)].map(()=>{const kx=Math.round((R()-.5)*14),ky=Math.round((R()-.5)*14);return[kx,ky,R()*TAU,1/Math.hypot(kx||1,ky||1)**1.2]});
+ for(let y=0;y<N;y++)for(let x=0;x<N;x++){let v=0;for(const [kx,ky,ph,a] of waves)v+=a*Math.sin(TAU*(kx*x+ky*y)/N+ph);h[y*N+x]=v}
+ const d=new Uint8Array(N*N*4),n=new THREE.Vector3();
+ for(let y=0;y<N;y++)for(let x=0;x<N;x++){const dx=h[y*N+(x+1)%N]-h[y*N+(x+N-1)%N],dy=h[((y+1)%N)*N+x]-h[((y+N-1)%N)*N+x];
+  n.set(-dx*2.2,-dy*2.2,1).normalize();const i=(y*N+x)*4;d[i]=(n.x*.5+.5)*255;d[i+1]=(n.y*.5+.5)*255;d[i+2]=(n.z*.5+.5)*255;d[i+3]=255}
+ const t=new THREE.DataTexture(d,N,N);t.wrapS=t.wrapT=THREE.RepeatWrapping;t.magFilter=THREE.LinearFilter;t.minFilter=THREE.LinearMipmapLinearFilter;t.generateMipmaps=true;t.needsUpdate=true;return t}
+const time={value:0};
+const wn=waterNormals();wn.repeat.set(5,5);
+const waterMat=new THREE.MeshPhysicalMaterial({color:0x2b6a70,roughness:.035,metalness:0,ior:1.33,transparent:true,opacity:.8,
+ normalMap:wn,normalScale:new THREE.Vector2(.42,.42),envMap:scene.environment,envMapIntensity:1.05,specularIntensity:1,clearcoat:.4,clearcoatRoughness:.08});
+waterMat.onBeforeCompile=s=>{s.uniforms.uT=time;
+ s.fragmentShader=s.fragmentShader.replace('#include <common>','#include <common>\nuniform float uT;')
+ .replace('#include <normal_fragment_maps>',`
+ vec3 n1=texture2D(normalMap,vNormalMapUv+uT*vec2(.011,.007)).xyz*2.-1.;
+ vec3 n2=texture2D(normalMap,vNormalMapUv*1.63+vec2(.37,.11)-uT*vec2(.006,-.012)).xyz*2.-1.;
+ vec3 mapN=normalize(vec3((n1.xy+n2.xy)*normalScale,n1.z*n2.z));
+ normal=normalize(tbn*mapN);`)};
+
+// ---------- loading
+const loader=new GLTFLoader();
+const files=['grass_ground',...ITEMS.map(i=>i.file)];
+const prog=Object.fromEntries(files.map(f=>[f,[0,1]]));
+function showProg(){let a=0,b=0;for(const f of files){a+=prog[f][0];b+=prog[f][1]}
+ const p=Math.min(100,Math.round(a/b*100));$('#pct').textContent=p+'%';$('#bar').style.width=p+'%'}
+const gl=await Promise.all(files.map(f=>loader.loadAsync(MODEL_URL[f]||`models/${f}.glb`,x=>{prog[f]=[x.loaded,x.total||x.loaded||1];showProg()})))
+ .catch(err=>{$('#loading').textContent='モデルを読み込めませんでした: '+err.message;throw err});
+const G=Object.fromEntries(files.map((f,i)=>[f,gl[i].scene]));
+function swapMat(m){const n=m.name;
+ if(n==='Leaf'){if(!leafMat){leafMat=new THREE.MeshStandardMaterial({map:m.map,vertexColors:true,alphaTest:.5,side:THREE.DoubleSide,roughness:.78});
+  leafDepth=new THREE.MeshDepthMaterial({depthPacking:THREE.RGBADepthPacking,map:m.map,alphaTest:.5})}return leafMat}
+ return n==='Ground'?gMat:n==='Rock'?rockMat:n==='Petal'?petalMat:matte}
+// PIECES[name] = {parts:[{geo,mat}]} (a piece can have several materials)
+const PIECES={};
+for(const root of Object.values(G))for(const node of root.children){const parts=[];
+ node.traverse(o=>{if(o.isMesh)parts.push({geo:o.geometry,mat:swapMat(o.material)})});
+ PIECES[node.name]={parts}}
+const nameCache={};const names=pre=>nameCache[pre]??=Object.keys(PIECES).filter(n=>n.startsWith(pre)).sort();
+
+// ---------- ground (plain lawn, holes where lakes are)
+const gTop=G.grass_ground.getObjectByName('ground_top');
+{const p=gTop.geometry.attributes.position,uv=new Float32Array(p.count*2);
+ for(let i=0;i<p.count;i++){uv[i*2]=p.getX(i)/GRID;uv[i*2+1]=p.getZ(i)/GRID}
+ gTop.geometry.setAttribute('uv',new THREE.BufferAttribute(uv,2))}
+const holeData=new Uint8Array(GRID*GRID*4).fill(255);
+const holeTex=new THREE.DataTexture(holeData,GRID,GRID);holeTex.magFilter=holeTex.minFilter=THREE.NearestFilter;holeTex.needsUpdate=true;
+gTop.material=groundMat();gTop.material.alphaMap=holeTex;gTop.material.alphaTest=.5;gTop.receiveShadow=true;
+const gSides=G.grass_ground.getObjectByName('ground_sides');gSides.material=matte;
+world.add(gTop,gSides);
+const water=new THREE.Mesh(new THREE.PlaneGeometry(GRID,GRID).rotateX(-Math.PI/2),waterMat);
+water.position.set(GRID/2,-.08,GRID/2);water.receiveShadow=true;world.add(water);
+
+// ---------- instancing pool: one InstancedMesh per piece part, refilled on every change
+const pool={};
+function pushInst(name,m){(pool[name]??={meshes:[],mats:[]}).mats.push(m.clone())}
+function flushPool(){
+ for(const [name,P] of Object.entries(pool)){const need=P.mats.length;
+  if(!P.meshes.length||P.meshes[0].instanceMatrix.count<need){
+   for(const im of P.meshes){world.remove(im);im.dispose()}
+   const cap=Math.max(64,2**Math.ceil(Math.log2(need+1)));
+   P.meshes=PIECES[name].parts.map(({geo,mat})=>{const im=new THREE.InstancedMesh(geo,mat,cap);
+    im.castShadow=mat!==gMat;im.receiveShadow=true;im.frustumCulled=false;if(mat===leafMat)im.customDepthMaterial=leafDepth;world.add(im);return im})}
+  for(const im of P.meshes){P.mats.forEach((m,i)=>im.setMatrixAt(i,m));im.count=need;im.instanceMatrix.needsUpdate=true}
+  P.mats=[]}}
+
+// ---------- seeded arrangement (count and layout change with the footprint)
+function rng(str){let h=1779033703^str.length;for(let i=0;i<str.length;i++){h=Math.imul(h^str.charCodeAt(i),3432918353);h=h<<13|h>>>19}
+ let a=h>>>0;return()=>{a|=0;a=a+0x6D2B79F5|0;let t=Math.imul(a^a>>>15,1|a);t=t+Math.imul(t^t>>>7,61|t)^t;return((t^t>>>14)>>>0)/4294967296}}
+function scatter(W,D,tiers,R,spacing=.9,margin=.05){const P=[];
+ for(const [r,n] of tiers)for(let k=0;k<n;k++)for(let t=0;t<90;t++){const rr=r*(.8+R()*.4),m=Math.min(rr*.7+margin,Math.min(W,D)/2-.01);
+  const x=m+R()*(W-2*m),y=m+R()*(D-2*m);
+  if(P.every(([px,py,pr])=>(x-px)**2+(y-py)**2>=((rr+pr)*spacing)**2)){P.push([x,y,rr]);break}}
+ return P}
+function circleCells(x,y,r,W,D){const o=[];for(let i=Math.max(0,Math.floor(x-r));i<Math.min(W,Math.ceil(x+r));i++)for(let j=Math.max(0,Math.floor(y-r));j<Math.min(D,Math.ceil(y+r));j++){
+ const cx=Math.min(Math.max(x,i),i+1),cy=Math.min(Math.max(y,j),j+1);if((cx-x)**2+(cy-y)**2<r*r)o.push([i,j])}
+ if(!o.length)o.push([Math.min(W-1,x|0),Math.min(D-1,y|0)]);return o}
+const one=(x,y,W,D)=>[[Math.min(W-1,x|0),Math.min(D-1,y|0)]];
+const TIERS={
+ boulder:(A,mn)=>A===1?[[.42,1],[.13,1],[.07,2]]:[[.4+.17*(Math.min(mn,4)-1),Math.max(1,A/5|0)],[.28,(A/2|0)+1],[.14,A+1],[.07,A+2]],
+ crag:(A,mn)=>A===1?[[.38,1],[.16,1],[.07,1]]:[[.34+.13*(Math.min(mn,4)-1),Math.max(1,A/4|0)],[.25,(A/2|0)+1],[.14,A],[.07,A+1]],
+ stones:A=>A===1?[[.3,1],[.17,2],[.09,2]]:[[.29,A],[.18,A+1],[.09,2*A+1]]};
+const FSETS=[['daisy','white'],['daisy','yellow'],['cosmos','pink'],['cosmos','magenta'],['cosmos','white'],['tulip','red'],['tulip','yellow'],['tulip','pink'],['lavender','purple'],['lavender','blue']];
+const arrCache=new Map();
+function arrange(p){const k=`${p.type}|${p.w}x${p.d}|${p.seed}`;if(arrCache.has(k))return arrCache.get(k);
+ const W=p.w,D=p.d,A=W*D,mn=Math.min(W,D),R=rng(k),out=[];const pick=a=>a[(R()*a.length)|0];
+ if(TIERS[p.type]){const pts=scatter(W,D,TIERS[p.type](A,mn),R,p.type==='stones'?1.05:.95);
+  for(const [x,y,r] of pts){const cls=r>.33?'L':r>.15?'M':'S';out.push({n:pick(names(`${p.type}_${cls}`)),x,y,s:r,cells:r>=.2?circleCells(x,y,r*.75,W,D):one(x,y,W,D)})}}
+ else if(p.type==='bush'){const t=A===1?[[.4,1],[.16,1]]:[[.38+.12*(Math.min(mn,4)-1),Math.max(1,A/4|0)],[.32,A/2|0],[.2,(A/2|0)+1]];
+  for(const [x,y,r] of scatter(W,D,t,R,.78))out.push({n:pick(names('bush_')),x,y,s:r,cells:r>=.4?circleCells(x,y,r*.75,W,D):one(x,y,W,D)})}
+ else if(p.type==='flowers'){const seeds=[...Array(Math.max(2,(A/2|0)+1))].map(()=>[R()*W,R()*D,pick(FSETS)]);
+  for(let i=0;i<W;i++)for(let j=0;j<D;j++){for(const [px,py] of scatter(1,1,[[.12,7]],R,1.15,.02)){const x=i+px,y=j+py;
+    let best=seeds[0],bd=1e9;for(const s of seeds){const d=(s[0]-x)**2+(s[1]-y)**2;if(d<bd){bd=d;best=s}}
+    const fs=R()<.12?pick(FSETS):best[2];out.push({n:pick(names(`flower_${fs[0]}_${fs[1]}_`)),x,y,s:.85+R()*.3,cells:[[i,j]]})}
+   for(let k=0;k<2;k++)out.push({n:pick(names('flower_leafy_')),x:i+.15+R()*.7,y:j+.15+R()*.7,s:.9+R()*.3,cells:[[i,j]]})}}
+ for(const o of out)o.rot=R()*Math.PI*2;
+ arrCache.set(k,out);return out}
+
+// ---------- lake auto-tiling
+const QB=[[1,0,0,1],[0,1,-1,0],[-1,0,0,-1],[0,-1,1,0]];
+function lakeQuads(test,cells){const out=[];
+ for(const [i,j] of cells)for(const [ax,az,bx,bz] of QB){
+  const A=test(i+ax,j+az),B=test(i+bx,j+bz),AB=test(i+ax+bx,j+az+bz);
+  const kind=A&&B&&AB?'full':A&&B?'inner':A?'edgeA':B?'edgeB':'outer';
+  const e=1.012;out.push({kind,m:new THREE.Matrix4().set(ax*e,0,bx*e,i+.5,0,1,0,0,az*e,0,bz*e,j+.5,0,0,0,1),i,j,ax,az,bx,bz})}
+ return out}
+const hash=(a,b,c=0)=>{const s=Math.sin(a*127.1+b*311.7+c*74.7)*43758.5453;return s-Math.floor(s)};
+
+// ---------- state
+let list=[],nextId=1,undo=[],redo=[];
+let mode='place',cur='boulder',sel=0,hover=null;
+const owner=new Int32Array(GRID*GRID);
+const inside=(x,z)=>x>=0&&z>=0&&x<GRID&&z<GRID;
+function cellsOf(p){const o=[];for(let j=0;j<p.d;j++)for(let i=0;i<p.w;i++)o.push([p.x+i,p.z+j]);return o}
+// every cell of a footprint remembers when it was claimed; the oldest claim wins, so nothing ever covers what is already there
+let clock=1;const bestT=new Float64Array(GRID*GRID);
+function stamp(p,old){const ct={};for(const [x,z] of cellsOf(p)){const k=z*GRID+x;ct[k]=old?.ct?.[k]??clock}p.ct=ct;clock++;return p}
+function claimAll(L=list){owner.fill(0);bestT.fill(Infinity);
+ for(const p of L)for(const [x,z] of cellsOf(p)){if(!inside(x,z))continue;const k=z*GRID+x,t=p.ct?.[k]??0;if(t<bestT[k]){bestT[k]=t;owner[k]=p.id}}}
+function freeCount(p){let f=0,b=0;for(const [x,z] of cellsOf(p)){if(!inside(x,z))continue;owner[z*GRID+x]?b++:f++}return[f,b]}
+const byId=id=>list.find(q=>q.id===id);
+const M=new THREE.Matrix4(),Q=new THREE.Quaternion(),S=new THREE.Vector3(),V=new THREE.Vector3(),UP=new THREE.Vector3(0,1,0);
+function inst(n,x,y,z,rot,s){pushInst(n,M.compose(V.set(x,y,z),Q.setFromAxisAngle(UP,rot),S.setScalar(s)))}
+
+function sync(save=true){
+ claimAll();
+ const kind=new Map(list.map(p=>[p.id,p.type]));
+ const isLake=new Uint8Array(GRID*GRID),lakeCells=[];
+ for(let k=0;k<owner.length;k++)if(kind.get(owner[k])==='lake'){isLake[k]=1;lakeCells.push([k%GRID,(k/GRID)|0])}
+ for(const p of list){if(p.type==='lake')continue;
+  for(const it of arrange(p)){if(!it.cells.every(([i,j])=>owner[(p.z+j)*GRID+p.x+i]===p.id))continue;inst(it.n,p.x+it.x,0,p.z+it.y,it.rot,it.s)}}
+ for(let k=0;k<GRID*GRID;k++)holeData[k*4]=holeData[k*4+1]=holeData[k*4+2]=isLake[k]?0:255;holeTex.needsUpdate=true;
+ const test=(x,z)=>inside(x,z)&&isLake[z*GRID+x]===1;
+ for(const q of lakeQuads(test,lakeCells)){pushInst('lake_'+q.kind,q.m);
+  if(q.kind!=='full'&&q.kind!=='inner'){const r=hash(q.i,q.j,q.ax*3+q.az*7);
+   const [a,b]=q.kind==='outer'?[.26,.26]:q.kind==='edgeA'?[.1+hash(q.i,q.j,9)*.3,.38]:[.38,.1+hash(q.i,q.j,8)*.3];
+   const x=q.i+.5+q.ax*a+q.bx*b,z=q.j+.5+q.az*a+q.bz*b;
+   if(r<.38)inst('lake_reed_'+(r<.19?0:1),x,0,z,hash(q.i,q.j,5)*6.28,.8+hash(q.j,q.i,2)*.5);
+   else if(r<.75)inst(names('stones_S')[(r*40|0)%4],x,-.025,z,r*20,.06+hash(q.i,q.j,4)*.06)}}
+ for(const [i,j] of lakeCells){if(test(i+1,j)&&test(i-1,j)&&test(i,j+1)&&test(i,j-1)&&hash(i,j,1)<.45)
+   inst('lake_lily_'+(hash(i,j,7)<.2?2:hash(i,j,7)<.6?1:0),i+.5+(hash(i,j,2)-.5)*.5,-.085,j+.5+(hash(i,j,3)-.5)*.5,hash(i,j,4)*6.28,.8+hash(i,j,6)*.5)}
+ flushPool();drawSel();updateHover();renderSel();
+ if(save)try{localStorage.setItem(KEY,JSON.stringify({list,nextId,clock}))}catch(e){}
+}
+
+// ---------- overlays: cell highlights, selection frame, corner handles
+const hl=new THREE.InstancedMesh(new THREE.PlaneGeometry(.92,.92).rotateX(-Math.PI/2),new THREE.MeshBasicMaterial({transparent:true,opacity:.45,depthWrite:false,toneMapped:false}),200);
+hl.count=0;hl.renderOrder=5;hl.frustumCulled=false;world.add(hl);
+const frameMat=new THREE.LineBasicMaterial({color:0xffffff,depthTest:false,transparent:true});
+const frame=new THREE.LineLoop(new THREE.BufferGeometry().setFromPoints([0,0,0,0].map(()=>new THREE.Vector3())),frameMat);frame.renderOrder=7;world.add(frame);
+const handles=[0,1,2,3].map(c=>{const g=new THREE.Group();
+ const ring=new THREE.Mesh(new THREE.CylinderGeometry(.2,.2,.03,32),new THREE.MeshBasicMaterial({color:0x1b231d,depthTest:false,toneMapped:false}));
+ const dot=new THREE.Mesh(new THREE.CylinderGeometry(.14,.14,.05,32),new THREE.MeshBasicMaterial({color:0xffffff,depthTest:false,toneMapped:false}));
+ const hit=new THREE.Mesh(new THREE.SphereGeometry(.42,10,8),new THREE.MeshBasicMaterial({visible:false}));
+ ring.renderOrder=8;dot.renderOrder=9;g.add(ring,dot,hit);g.userData.corner=c;g.visible=false;world.add(g);return g});
+const C_OK=new THREE.Color(0xfff6d8),C_LAKE=new THREE.Color(0x7fd3ea),C_BAD=new THREE.Color(0xe0503a),C_SEL=new THREE.Color(0xf0b24a);
+function rect(x,z,w,d,col){const a=frame.geometry.attributes.position,y=.06;a.setXYZ(0,x,y,z);a.setXYZ(1,x+w,y,z);a.setXYZ(2,x+w,y,z+d);a.setXYZ(3,x,y,z+d);
+ a.needsUpdate=true;frame.geometry.computeBoundingSphere();frameMat.color.set(col);frame.visible=true}
+function cellsHL(cells,colFn){let n=0;for(const [x,z] of cells){if(!inside(x,z)||n>=200)continue;hl.setMatrixAt(n,M.makeTranslation(x+.5,.03,z+.5));hl.setColorAt(n++,colFn(x,z))}
+ hl.count=n;hl.instanceMatrix.needsUpdate=true;if(hl.instanceColor)hl.instanceColor.needsUpdate=true}
+function drawSel(){const q=byId(sel);handles.forEach(h=>h.visible=!!q);if(!q)return;
+ const c=[[q.x,q.z],[q.x+q.w,q.z],[q.x+q.w,q.z+q.d],[q.x,q.z+q.d]];handles.forEach((h,i)=>h.position.set(c[i][0],.07,c[i][1]))}
+const tip=$('#tip');
+function say(t,bad){tip.textContent=t;tip.classList.toggle('on',!!t);tip.classList.toggle('bad',!!bad)}
+let drag=null,down=null;
+function updateHover(){hl.count=0;frame.visible=false;
+ const q=byId(sel);
+ if(drag?.kind==='rect'&&down?.moved){const p=drag.p;rect(p.x,p.z,p.w,p.d,'#ffffff');cellsHL(cellsOf(p),(x,z)=>owner[z*GRID+x]?C_BAD:p.type==='lake'?C_LAKE:C_OK);
+  const [f,b]=freeCount(p);say(f?`${NAME[p.type]} ${p.w}×${p.d}${b?` — ${b}マスは先に置いた物をよけます`:''}`:'ここは全部ふさがっています',!f);return}
+ if(q){rect(q.x,q.z,q.w,q.d,'#d6452f');
+  if(drag&&down?.moved&&(drag.kind==='resize'||drag.kind==='move')){const mine=[],other=[];for(const c of cellsOf(q))(owner[c[1]*GRID+c[0]]===q.id?mine:other).push(c);
+   cellsHL([...mine,...other],(x,z)=>owner[z*GRID+x]===q.id?C_SEL:C_BAD);
+   say(`${NAME[q.type]} ${q.w}×${q.d}${other.length?` — ${other.length}マスは先にある物をよけます`:''}`);return}}
+ if(!hover){say(ar?.phase==='place'?(reticle.visible?'白い輪の所をタップすると箱庭を置きます':'床や机にカメラを向けて、ゆっくり動かしてください'):'');return}
+ const k=hover[1]*GRID+hover[0],id=owner[k],o=byId(id);
+ if(mode==='erase'){if(o){cellsHL(cellsOf(o).filter(([x,z])=>inside(x,z)&&owner[z*GRID+x]===id),()=>C_BAD);say(`クリックで ${NAME[o.type]} を消す`,true)}else say('');return}
+ if(o){if(id!==sel){cellsHL(cellsOf(o).filter(([x,z])=>inside(x,z)&&owner[z*GRID+x]===id),()=>C_SEL);say(`クリックで ${NAME[o.type]} を選ぶ`)}else say('ドラッグで移動・四隅の○でサイズ変更')}
+ else{cellsHL([hover],()=>cur==='lake'?C_LAKE:C_OK);say(`クリックで${NAME[cur]}を置く・ドラッグで好きな大きさに`)}}
+
+// ---------- history
+function snapshot(){undo.push(JSON.stringify(list));if(undo.length>100)undo.shift();redo=[]}
+function hist(from,to){if(!from.length)return;to.push(JSON.stringify(list));list=JSON.parse(from.pop());if(!byId(sel))sel=0;sync()}
+
+// ---------- pointer interaction (shared by mouse/touch on screen and finger taps in AR)
+const ray=new THREE.Raycaster(),ndc=new THREE.Vector2(),plane=new THREE.Plane(UP,0),hit=new THREE.Vector3(),invW=new THREE.Matrix4(),lray=new THREE.Ray();
+// intersect the current ray with the lawn plane, in garden (cell) coordinates
+function groundHit(){world.updateMatrixWorld();invW.copy(world.matrixWorld).invert();lray.copy(ray.ray).applyMatrix4(invW);return lray.intersectPlane(plane,hit)?hit.clone():null}
+function ground(e){const r=canvas.getBoundingClientRect();ndc.set((e.clientX-r.left)/r.width*2-1,-(e.clientY-r.top)/r.height*2+1);ray.setFromCamera(ndc,cam);return groundHit()}
+const cellOf=pt=>pt&&inside(Math.floor(pt.x),Math.floor(pt.z))?[Math.floor(pt.x),Math.floor(pt.z)]:null;
+function handleAtRay(){const hs=ray.intersectObjects(handles.filter(h=>h.visible),true);return hs.length?hs[0].object.parent.userData.corner:null}
+function handleAt(e){ground(e);return handleAtRay()}
+// change the selected object: cells it already had stay its own, new cells are claimed only if free
+function tryEdit(q,ch){const n={...q,...ch};n.w=Math.max(1,Math.min(MAXS,n.w));n.d=Math.max(1,Math.min(MAXS,n.d));
+ n.x=Math.max(0,Math.min(GRID-n.w,n.x));n.z=Math.max(0,Math.min(GRID-n.d,n.z));
+ if(n.w===q.w&&n.d===q.d&&n.x===q.x&&n.z===q.z)return false;
+ stamp(n,q);const prev=list;list=list.map(p=>p.id===q.id?n:p);claimAll();
+ if(!owner.some(o=>o===n.id)){list=prev;claimAll();return false}return true}
+// mv = {x,y,t}: a point used only to tell a tap from a drag (t = how far counts as a drag)
+function pDown(pt,h,mv){const c=cellOf(pt);down={mv,c,moved:false};hover=c;
+ if(h!=null){const q=byId(sel);const opp=[[q.x+q.w,q.z+q.d],[q.x,q.z+q.d],[q.x,q.z],[q.x+q.w,q.z]][h];drag={kind:'resize',fx:opp[0],fz:opp[1],snap:JSON.stringify(list)};updateHover();return}
+ if(!c){updateHover();return}const id=owner[c[1]*GRID+c[0]];
+ if(mode==='place'&&id){const q=byId(id);drag={kind:'move',id,ox:q.x-c[0],oz:q.z-c[1],snap:JSON.stringify(list)}}
+ else if(mode==='place')drag={kind:'rect',c0:c,p:{id:0,type:cur,w:1,d:1,x:c[0],z:c[1],seed:Math.random()*1e6|0}};
+ updateHover()}
+function pMove(pt,mv){const c=cellOf(pt);
+ if(down&&!down.moved&&Math.hypot(mv.x-down.mv.x,mv.y-down.mv.y)>down.mv.t){down.moved=true;if(drag?.kind==='move'){sel=drag.id;drawSel()}}
+ if(!(drag&&down?.moved))return false;
+ if(drag.kind==='rect'&&c){const [a,b]=drag.c0;let x0=Math.min(a,c[0]),z0=Math.min(b,c[1]),x1=Math.max(a,c[0]),z1=Math.max(b,c[1]);
+  if(x1-x0>=MAXS){if(c[0]<a)x0=x1-MAXS+1;else x1=x0+MAXS-1}if(z1-z0>=MAXS){if(c[1]<b)z0=z1-MAXS+1;else z1=z0+MAXS-1}
+  Object.assign(drag.p,{x:x0,z:z0,w:x1-x0+1,d:z1-z0+1});updateHover()}
+ else if(drag.kind==='resize'&&pt){const q=byId(sel);const cx=Math.round(pt.x),cz=Math.round(pt.z);
+  let x0=Math.min(cx,drag.fx),x1=Math.max(cx,drag.fx),z0=Math.min(cz,drag.fz),z1=Math.max(cz,drag.fz);
+  if(x1-x0<1){if(cx<drag.fx)x0=drag.fx-1;else x1=drag.fx+1}if(z1-z0<1){if(cz<drag.fz)z0=drag.fz-1;else z1=drag.fz+1}
+  if(x1-x0>MAXS){if(cx<drag.fx)x0=x1-MAXS;else x1=x0+MAXS}if(z1-z0>MAXS){if(cz<drag.fz)z0=z1-MAXS;else z1=z0+MAXS}
+  if(tryEdit(q,{x:x0,z:z0,w:x1-x0,d:z1-z0}))sync(false);else updateHover()}
+ else if(drag.kind==='move'&&c){const q=byId(drag.id);if(tryEdit(q,{x:c[0]+drag.ox,z:c[1]+drag.oz}))sync(false)}
+ return true}
+function pUp(){if(!down)return;const moved=down.moved,c=down.c,d=drag;drag=null;down=null;
+ if(d?.kind==='resize'||(d?.kind==='move'&&moved)){if(JSON.stringify(list)!==d.snap){undo.push(d.snap);redo=[]}sync();return}
+ if(d?.kind==='rect'){const p=d.p;if(!moved)Object.assign(p,{w:1,d:1,x:c[0],z:c[1]});claimAll();
+  if(freeCount(p)[0]===0){flash();updateHover();return}snapshot();p.id=nextId++;stamp(p);list.push(p);sel=p.id;sync();return}
+ if(!c){sel=0;sync(false);return}
+ const id=owner[c[1]*GRID+c[0]];
+ if(mode==='erase'){if(id){snapshot();list=list.filter(q=>q.id!==id);if(sel===id)sel=0;sync()}return}
+ sel=id||0;sync(false)}
+canvas.addEventListener('pointerdown',e=>{if(e.button!==0)return;canvas.setPointerCapture(e.pointerId);
+ const pt=ground(e);pDown(pt,sel?handleAtRay():null,{x:e.clientX,y:e.clientY,t:6})});
+canvas.addEventListener('pointermove',e=>{const pt=ground(e);
+ if(pMove(pt,{x:e.clientX,y:e.clientY}))return;
+ const c=cellOf(pt),oc=c?owner[c[1]*GRID+c[0]]:0;
+ canvas.style.cursor=sel&&handleAtRay()!=null?'nwse-resize':oc&&mode==='place'?(oc===sel?'move':'pointer'):'default';
+ if(String(c)!==String(hover)){hover=c;updateHover()}});
+canvas.addEventListener('pointerup',e=>{if(e.button===0)pUp()});
+canvas.addEventListener('contextmenu',e=>e.preventDefault());
+canvas.addEventListener('pointerleave',()=>{if(!drag){hover=null;updateHover()}});
+function flash(){tip.animate?.([{transform:'translateX(-50%) translateX(-6px)'},{transform:'translateX(-50%) translateX(6px)'},{transform:'translateX(-50%)'}],{duration:220})}
+
+// ---------- UI
+const thumbs={};
+function renderItems(){$('#items').innerHTML=ITEMS.map((it,i)=>`<button class="item" data-id="${it.id}" aria-pressed="${it.id===cur}" title="${it.name} (${i+1})"><img alt="" src="${thumbs[it.id]||''}">${it.name}</button>`).join('')}
+function renderSel(){const q=byId(sel);
+ $('#selbar').innerHTML=q?`<span class="what">${NAME[q.type]}<small>${q.w}×${q.d}　四隅の○を引っ張るとサイズが変わります</small></span>${q.type!=='lake'?'<button class="chip" id="reroll" title="N">↻ 別パターン</button>':''}<button class="chip del" id="del" title="Delete">削除</button><button class="chip" id="desel" title="Esc">選択解除</button>`
+ :`<span class="hint">${mode==='erase'?'消したい物をタップ':'タップで置く・空き地をなぞると好きな大きさで置けます'}</span>`;resize()}
+$('#selbar').addEventListener('click',e=>{const id=e.target.closest('button')?.id;if(!byId(sel))return;
+ if(id==='del')delSel();else if(id==='desel'){sel=0;sync(false)}else if(id==='reroll')reroll()});
+function delSel(){if(!sel)return;snapshot();list=list.filter(q=>q.id!==sel);sel=0;sync()}
+function reroll(){const q=byId(sel);if(!q||q.type==='lake')return;snapshot();q.seed=(q.seed+7919)%1e6;sync()}
+$('#items').addEventListener('click',e=>{const b=e.target.closest('.item');if(b){cur=b.dataset.id;sel=0;setMode('place');renderItems();sync(false)}});
+function setMode(m){mode=m;document.querySelectorAll('.tool').forEach(b=>b.setAttribute('aria-pressed',b.dataset.mode===m));if(m==='erase')sel=0;drawSel();renderSel();updateHover()}
+document.querySelectorAll('.tool').forEach(b=>b.addEventListener('click',()=>setMode(b.dataset.mode)));
+$('#undo').onclick=()=>hist(undo,redo);$('#redo').onclick=()=>hist(redo,undo);
+let clearArm=0;$('#clear').onclick=()=>{if(Date.now()-clearArm<2500){snapshot();list=[];sel=0;sync();$('#clear').textContent='リセット';clearArm=0}
+ else{clearArm=Date.now();$('#clear').textContent='もう一度で全消去';setTimeout(()=>$('#clear').textContent='リセット',2500)}};
+let camAnim=null;function spin(dir){const off=cam.position.clone().sub(controls.target),t0=performance.now();
+ camAnim=t=>{const k=Math.min(1,(t-t0)/380),e=k<.5?2*k*k:1-(-2*k+2)**2/2;cam.position.copy(controls.target).add(off.clone().applyAxisAngle(UP,dir*Math.PI/4*e));if(k>=1)camAnim=null}}
+$('#camL').onclick=()=>spin(-1);$('#camR').onclick=()=>spin(1);
+addEventListener('keydown',e=>{const k=e.key.toLowerCase();
+ if((e.ctrlKey||e.metaKey)&&k==='z'){e.preventDefault();e.shiftKey?hist(redo,undo):hist(undo,redo);return}
+ if((e.ctrlKey||e.metaKey)&&k==='y'){e.preventDefault();hist(redo,undo);return}
+ if(k==='q')spin(-1);else if(k==='e')spin(1);else if(k==='p')setMode('place');else if(k==='x')setMode('erase');
+ else if(k==='escape'){sel=0;sync(false)}else if(k==='n')reroll();
+ else if(k>='1'&&k<='6'){cur=ITEMS[+k-1].id;setMode('place');renderItems()}
+ else if(k==='delete'||k==='backspace')delSel()});
+
+// ---------- thumbnails rendered from the same Blender pieces
+{const tr=new THREE.WebGLRenderer({antialias:true,alpha:true,preserveDrawingBuffer:true});tr.setSize(132,132);tr.toneMapping=THREE.ACESFilmicToneMapping;
+ const ts=new THREE.Scene();ts.environment=scene.environment;ts.environmentIntensity=.6;ts.add(new THREE.HemisphereLight(0xffffff,0x556644,.8));
+ const dl=new THREE.DirectionalLight(0xfff0d6,3);dl.position.set(-3,5,3);ts.add(dl);
+ const tc=new THREE.OrthographicCamera(-1.45,1.45,1.45,-1.45,-20,20);tc.position.set(3,3.3,3);tc.lookAt(0,.15,0);
+ const add=(g,n,x,y,z,rot,s)=>{for(const {geo,mat} of PIECES[n].parts){const m=new THREE.Mesh(geo,mat);m.position.set(x,y,z);m.rotation.y=rot;m.scale.setScalar(s);g.add(m)}};
+ for(const it of ITEMS){const g=new THREE.Group();
+  if(it.id==='lake'){const cells=[[0,0],[1,0],[0,1],[1,1]];for(const q of lakeQuads((x,z)=>x>=0&&z>=0&&x<2&&z<2,cells))for(const {geo} of PIECES['lake_'+q.kind].parts){const m=new THREE.Mesh(geo,gMat);m.applyMatrix4(q.m);g.add(m)}
+   const w=new THREE.Mesh(new THREE.PlaneGeometry(2,2).rotateX(-Math.PI/2),waterMat);w.position.set(1,-.08,1);g.add(w);add(g,'lake_lily_2',1.05,-.085,.95,0,1);add(g,'lake_reed_0',.3,0,1.7,0,1)}
+  else for(const a of arrange({type:it.id,w:2,d:2,seed:3}))add(g,a.n,a.x,0,a.y,a.rot,a.s);
+  g.position.set(-1,0,-1);ts.add(g);tr.render(ts,tc);thumbs[it.id]=tr.domElement.toDataURL();ts.remove(g)}
+ tr.dispose()}
+
+// ---------- AR mode (WebXR immersive-ar with hit-test: Android Chrome). The whole garden is placed on a real
+// floor or table; then the same tap / trace / corner-drag editing works with a finger on the camera view.
+renderer.xr.enabled=true;
+const arCam=new THREE.PerspectiveCamera(60,1,.01,60);
+const AR_SCALES=[.012,.02,.035],AR_NAMES=['小','中','大'];let arSi=1;
+const reticle=new THREE.Mesh(new THREE.RingGeometry(.045,.06,40).rotateX(-Math.PI/2),new THREE.MeshBasicMaterial({color:0xffffff,transparent:true,opacity:.9,toneMapped:false}));
+reticle.matrixAutoUpdate=false;reticle.visible=false;scene.add(reticle);
+const arCtrl=renderer.xr.getController(0);scene.add(arCtrl);
+let ar=null;
+function arShadow(s){Object.assign(sun.shadow.camera,{left:-25*s,right:25*s,top:25*s,bottom:-25*s,near:1*s,far:90*s});sun.shadow.camera.updateProjectionMatrix();
+ sun.shadow.normalBias=.025*s;const sz=s===1?4096:2048;if(sun.shadow.mapSize.x!==sz){sun.shadow.mapSize.set(sz,sz);sun.shadow.map?.dispose();sun.shadow.map=null}}
+const hitPos=new THREE.Vector3(),camPos=new THREE.Vector3();
+function arPlaceBoard(){const s=AR_SCALES[arSi];hitPos.setFromMatrixPosition(reticle.matrix);
+ if(!ar.yawSet||ar.phase==='place'){camPos.setFromMatrixPosition(renderer.xr.getCamera().matrixWorld);ar.yaw=Math.atan2(camPos.x-hitPos.x,camPos.z-hitPos.z)-Math.PI/4;ar.yawSet=true}
+ world.scale.setScalar(s);world.rotation.set(0,ar.yaw,0);
+ world.position.copy(hitPos).sub(center.clone().multiplyScalar(s).applyAxisAngle(UP,ar.yaw));world.visible=true;arShadow(s)}
+function arRay(){arCtrl.updateMatrixWorld();ray.ray.origin.setFromMatrixPosition(arCtrl.matrixWorld);ray.ray.direction.set(0,0,-1).transformDirection(arCtrl.matrixWorld);return groundHit()}
+const arMv=pt=>pt?{x:pt.x,y:pt.z,t:.35}:{x:0,y:0,t:.35};
+arCtrl.addEventListener('selectstart',()=>{if(!ar)return;
+ if(ar.phase==='place'){if(reticle.visible){ar.phase='edit';reticle.visible=false;ar.placing=true;sync(false);say('箱庭を置きました。タップで置く・なぞって大きさ指定・四隅の○を引っ張ってサイズ変更');setTimeout(()=>{if(ar&&!down)say('')},3500)}return}
+ const pt=arRay();
+ pDown(pt,sel?handleAtRay():null,arMv(pt))});
+arCtrl.addEventListener('selectend',()=>{if(!ar)return;if(ar.placing){ar.placing=false;return}if(down){pUp();hover=null;updateHover()}});
+function arFrame(frame){
+ if(ar.phase==='place'){const r=frame.getHitTestResults(ar.hitSrc);
+  if(r.length){const pose=r[0].getPose(renderer.xr.getReferenceSpace());reticle.matrix.fromArray(pose.transform.matrix);
+   if(!reticle.visible){reticle.visible=true;updateHover()}arPlaceBoard()}
+  else if(reticle.visible){reticle.visible=false;updateHover()}}
+ else if(down){const pt=arRay();pMove(pt,arMv(pt))}}
+async function arSupported(){try{return !!navigator.xr&&await navigator.xr.isSessionSupported('immersive-ar')}catch(e){return false}}
+async function enterAR(){
+ if(!await arSupported()){say(/iP(hone|ad|od)/.test(navigator.userAgent)||(navigator.platform==='MacIntel'&&navigator.maxTouchPoints>1)?'iPhone・iPadのブラウザはWebのAR（WebXR）にまだ対応していません。AndroidのChromeで開いてください':'この端末・ブラウザはARに対応していません。AndroidのChromeで開いてください',true);setTimeout(()=>say(''),5000);return}
+ let session;
+ try{session=await navigator.xr.requestSession('immersive-ar',{requiredFeatures:['hit-test'],optionalFeatures:['dom-overlay'],domOverlay:{root:$('#ui')}})}
+ catch(e){say('ARを開始できませんでした: '+e.message,true);return}
+ renderer.xr.setReferenceSpaceType('local');await renderer.xr.setSession(session);
+ const hitSrc=await session.requestHitTestSource({space:await session.requestReferenceSpace('viewer')});
+ ar={session,hitSrc,phase:'place',bg:scene.background};scene.background=null;world.visible=false;
+ document.body.classList.add('ar');drag=null;down=null;hover=null;sel=0;sync(false);
+ session.addEventListener('end',()=>{ar.hitSrc.cancel?.();scene.background=ar.bg;ar=null;reticle.visible=false;
+  world.position.set(0,0,0);world.rotation.set(0,0,0);world.scale.setScalar(1);world.visible=true;
+  arShadow(1);
+  document.body.classList.remove('ar');drag=null;down=null;hover=null;resize();sync(false)})}
+$('#ar').onclick=enterAR;
+$('#arExit').onclick=()=>ar?.session.end();
+$('#arPlace').onclick=()=>{if(!ar)return;ar.phase='place';ar.yawSet=false;sel=0;sync(false)};
+$('#arSize').onclick=()=>{arSi=(arSi+1)%AR_SCALES.length;$('#arSize').textContent='大きさ:'+AR_NAMES[arSi];if(ar?.phase==='edit')arPlaceBoard()};
+// taps on the toolbar / dock must not also count as taps on the garden
+$('#ui').addEventListener('beforexrselect',e=>{if(e.target.closest?.('.panel'))e.preventDefault()});
+// show the AR button where AR works, and on iPhone/iPad too so the tap can explain why it can't
+arSupported().then(ok=>{if(ok||/iP(hone|ad|od)/.test(navigator.userAgent))$('#ar').hidden=false});
+
+// ---------- start
+try{const s=JSON.parse(localStorage.getItem(KEY)||'null');if(s&&Array.isArray(s.list)){list=s.list.filter(p=>p&&NAME[p.type]);nextId=s.nextId||list.length+1;clock=s.clock||1;for(const p of list)if(!p.ct)stamp(p)}}catch(e){}
+if(!list.length){const demo=[['boulder',1,1,15,15],['lake',3,3,14,14],['crag',2,2,9,11],['bush',2,3,19,10],['flowers',3,3,9,17],
+ ['stones',1,2,18,15],['flowers',1,2,13,15],['bush',1,1,17,13],['boulder',2,2,20,17],['bush',3,3,13,7],['flowers',2,2,21,14],['lake',2,4,5,13],['crag',1,1,6,14]];
+ list=demo.map(([type,w,d,x,z],i)=>stamp({id:i+1,type,w,d,x,z,seed:i*131+7}));nextId=list.length+1}
+renderItems();resize();sync(false);
+$('#loading').style.opacity=0;setTimeout(()=>$('#loading').remove(),450);
+renderer.setAnimationLoop((t,xf)=>{time.value=t/1000;
+ if(ar){if(xf)arFrame(xf);const hs=Math.min(3,Math.max(1,.016/(.42*AR_SCALES[arSi])));for(const h of handles)h.scale.setScalar(hs);renderer.render(scene,arCam);return}
+ camAnim?.(t);controls.update();
+ const hs=Math.min(1.8,Math.max(.55,1.9/cam.zoom));for(const h of handles)h.scale.setScalar(hs);
+ renderer.render(scene,cam)});
+}
+</script>
+</body>
+</html>
