@@ -67,6 +67,9 @@ button:focus-visible{outline:2px solid var(--acc2);outline-offset:2px}
 body.ar .arOnly{display:inline-block}body.ar .noAr{display:none!important}
 body.ar #c{visibility:hidden}body.ar,body.ar #ui{background:transparent}
 #ar{color:var(--ink);font-weight:700}
+#arHand[aria-pressed=true]{background:var(--acc);color:#fff}
+#hcur{position:fixed;width:28px;height:28px;margin:-14px 0 0 -14px;border-radius:50%;border:3px solid #fff;box-shadow:0 0 0 2px rgba(0,0,0,.35);pointer-events:none;display:none;z-index:9}
+#hcur.pinch{background:rgba(214,69,47,.85);transform:scale(.8)}
 @media(prefers-reduced-motion:reduce){#tip,#loading{transition:none}}
 </style>
 <script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"}}</script>
@@ -81,6 +84,7 @@ body.ar #c{visibility:hidden}body.ar,body.ar #ui{background:transparent}
     <button class="ib" id="ar" title="ARモード（Android Chrome）" hidden>AR</button>
     <button class="ib arOnly" id="arPlace" title="箱庭を置き直す">置き直す</button>
     <button class="ib arOnly" id="arSize" title="箱庭の大きさ">大きさ:中</button>
+    <button class="ib arOnly" id="arHand" title="カメラに映った指で操作" aria-pressed="false">✋ 指</button>
     <button class="ib" id="undo" title="元に戻す (Ctrl+Z)">↶ 戻す</button>
     <button class="ib" id="redo" title="やり直す (Ctrl+Y)">↷</button>
     <button class="ib noAr" id="camL" title="視点を左へ回す (Q)">⟲</button>
@@ -500,29 +504,85 @@ function arPlaceBoard(){const s=AR_SCALES[arSi];hitPos.setFromMatrixPosition(ret
  world.scale.setScalar(s);world.rotation.set(0,ar.yaw,0);
  world.position.copy(hitPos).sub(center.clone().multiplyScalar(s).applyAxisAngle(UP,ar.yaw));world.visible=true;arShadow(s)}
 function arRay(){arCtrl.updateMatrixWorld();ray.ray.origin.setFromMatrixPosition(arCtrl.matrixWorld);ray.ray.direction.set(0,0,-1).transformDirection(arCtrl.matrixWorld);return groundHit()}
-const arMv=pt=>pt?{x:pt.x,y:pt.z,t:.35}:{x:0,y:0,t:.35};
-arCtrl.addEventListener('selectstart',()=>{if(!ar)return;
- if(ar.phase==='place'){if(reticle.visible){ar.phase='edit';reticle.visible=false;ar.placing=true;sync(false);say('箱庭を置きました。タップで置く・なぞって大きさ指定・四隅の○を引っ張ってサイズ変更');setTimeout(()=>{if(ar&&!down)say('')},3500)}return}
+const arMv=(pt,t=.35)=>pt?{x:pt.x,y:pt.z,t}:{x:0,y:0,t};
+function arPlaceTap(){if(!reticle.visible)return false;ar.phase='edit';reticle.visible=false;sync(false);
+ say(handOn?'箱庭を置きました。指でつまむと置く・つまんだまま動かすと大きさ指定・四隅の○をつまんで引っ張るとサイズ変更':'箱庭を置きました。タップで置く・なぞって大きさ指定・四隅の○を引っ張ってサイズ変更');setTimeout(()=>{if(ar&&!down)say('')},4000);return true}
+arCtrl.addEventListener('selectstart',()=>{if(!ar||hState.pinch)return;
+ if(ar.phase==='place'){if(arPlaceTap())ar.placing=true;return}
  const pt=arRay();
  pDown(pt,sel?handleAtRay():null,arMv(pt))});
-arCtrl.addEventListener('selectend',()=>{if(!ar)return;if(ar.placing){ar.placing=false;return}if(down){pUp();hover=null;updateHover()}});
+arCtrl.addEventListener('selectend',()=>{if(!ar||hState.pinch)return;if(ar.placing){ar.placing=false;return}if(down){pUp();hover=null;updateHover()}});
 function arFrame(frame){
  if(ar.phase==='place'){const r=frame.getHitTestResults(ar.hitSrc);
   if(r.length){const pose=r[0].getPose(renderer.xr.getReferenceSpace());reticle.matrix.fromArray(pose.transform.matrix);
    if(!reticle.visible){reticle.visible=true;updateHover()}arPlaceBoard()}
   else if(reticle.visible){reticle.visible=false;updateHover()}}
- else if(down){const pt=arRay();pMove(pt,arMv(pt))}}
+ else if(down&&!hState.pinch){const pt=arRay();pMove(pt,arMv(pt))}
+ if(handOn)handStep(frame)}
+
+// ---------- hand control in AR: the real finger seen through the camera. Chrome's raw camera access gives the camera
+// image; MediaPipe finds the hand. Pinching thumb + index finger = touching, opening them = letting go.
+const MP='https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@1.3.0/';
+let handOn=false,handLM=null,handLoading=false,camBind=null,camFb=null,smallFb=null,HW=0,HH=0,pix=null,imgData=null,hFrame=0;
+const hState={pinch:false,miss:0,x:0,y:0,has:false};
+const hcur=document.createElement('div');hcur.id='hcur';$('#ui').append(hcur);
+function updHandBtn(){$('#arHand').setAttribute('aria-pressed',handOn);$('#arHand').textContent=handOn?'✋ 指:オン':'✋ 指'}
+async function loadHands(){if(handLM||handLoading)return;handLoading=true;say('指の認識を準備しています…（初回は少し時間がかかります）');
+ try{const {FilesetResolver,HandLandmarker}=await import(MP+'vision_bundle.mjs');
+  const fs=await FilesetResolver.forVisionTasks(MP+'wasm');
+  const opt=d=>({baseOptions:{modelAssetPath:'models/hand_landmarker.task',delegate:d},runningMode:'VIDEO',numHands:1,minHandDetectionConfidence:.5,minHandPresenceConfidence:.5,minTrackingConfidence:.5});
+  handLM=await HandLandmarker.createFromOptions(fs,opt('GPU')).catch(()=>HandLandmarker.createFromOptions(fs,opt('CPU')));
+  if(handOn){say('カメラに手を映してね。親指と人さし指でつまむと「タッチ」、はなすと「指をはなす」になります');setTimeout(()=>{if(!down)say('')},5000)}}
+ catch(e){say('指の認識を読み込めませんでした: '+e.message,true);handOn=false;updHandBtn()}handLoading=false}
+// copy the camera image into a small picture the hand finder can read
+function grabCamera(frame){const gl=renderer.getContext(),pose=frame.getViewerPose(renderer.xr.getReferenceSpace()),view=pose?.views[0];
+ if(!view?.camera)return null;
+ camBind??=new XRWebGLBinding(ar.session,gl);const tex=camBind.getCameraImage(view.camera);if(!tex)return null;
+ const cw=view.camera.width,ch=view.camera.height,W=256,H=Math.max(1,Math.round(W*ch/cw));
+ if(W!==HW||H!==HH){HW=W;HH=H;smallFb??=gl.createFramebuffer();const rb=gl.createRenderbuffer();gl.bindRenderbuffer(gl.RENDERBUFFER,rb);gl.renderbufferStorage(gl.RENDERBUFFER,gl.RGBA8,W,H);
+  const pd=gl.getParameter(gl.DRAW_FRAMEBUFFER_BINDING);gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER,smallFb);gl.framebufferRenderbuffer(gl.DRAW_FRAMEBUFFER,gl.COLOR_ATTACHMENT0,gl.RENDERBUFFER,rb);gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER,pd);
+  pix=new Uint8ClampedArray(W*H*4);imgData=new ImageData(pix,W,H)}
+ camFb??=gl.createFramebuffer();
+ const pr=gl.getParameter(gl.READ_FRAMEBUFFER_BINDING),pd=gl.getParameter(gl.DRAW_FRAMEBUFFER_BINDING),sc=gl.isEnabled(gl.SCISSOR_TEST);gl.disable(gl.SCISSOR_TEST);
+ gl.bindFramebuffer(gl.READ_FRAMEBUFFER,camFb);gl.framebufferTexture2D(gl.READ_FRAMEBUFFER,gl.COLOR_ATTACHMENT0,gl.TEXTURE_2D,tex,0);
+ gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER,smallFb);gl.blitFramebuffer(0,0,cw,ch,0,0,W,H,gl.COLOR_BUFFER_BIT,gl.LINEAR);
+ gl.bindFramebuffer(gl.READ_FRAMEBUFFER,smallFb);gl.readPixels(0,0,W,H,gl.RGBA,gl.UNSIGNED_BYTE,pix);
+ gl.bindFramebuffer(gl.READ_FRAMEBUFFER,camFb);gl.framebufferTexture2D(gl.READ_FRAMEBUFFER,gl.COLOR_ATTACHMENT0,gl.TEXTURE_2D,null,0);
+ gl.bindFramebuffer(gl.READ_FRAMEBUFFER,pr);gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER,pd);if(sc)gl.enable(gl.SCISSOR_TEST);
+ return imgData}
+const hNdc=new THREE.Vector2();
+function handRay(){const c=renderer.xr.getCamera();ray.setFromCamera(hNdc.set(hState.x,hState.y),c.cameras?.[0]||c);return groundHit()}
+function handStep(frame){if(!handLM||++hFrame%2)return;const img=grabCamera(frame);if(!img)return;
+ let L;try{L=handLM.detectForVideo(img,performance.now()).landmarks?.[0]}catch(e){return}
+ if(!L){if(++hState.miss>8){hState.has=false;hcur.style.display='none';if(hState.pinch)handRelease()}return}
+ hState.miss=0;const P=i=>[L[i].x*HW,L[i].y*HH],dist=(a,b)=>{const p=P(a),q=P(b);return Math.hypot(p[0]-q[0],p[1]-q[1])};
+ const k=dist(4,8)/Math.max(1,dist(0,9));
+ // readPixels rows start at the bottom of the image, so image y grows upward: ndc y = 2y-1
+ const nx=(L[4].x+L[8].x)-1,ny=(L[4].y+L[8].y)-1,a=hState.has?.45:1;
+ hState.x+=(nx-hState.x)*a;hState.y+=(ny-hState.y)*a;hState.has=true;
+ hcur.style.display='block';hcur.style.left=(hState.x+1)/2*innerWidth+'px';hcur.style.top=(1-hState.y)/2*innerHeight+'px';
+ const pt=handRay();
+ if(!hState.pinch&&k<.28){hState.pinch=true;hcur.classList.add('pinch');
+  if(ar.phase==='place'){arPlaceTap();return}
+  ray.setFromCamera(hNdc,renderer.xr.getCamera().cameras?.[0]||renderer.xr.getCamera());pDown(pt,sel?handleAtRay():null,arMv(pt,.6));return}
+ if(hState.pinch&&k>.45){handRelease();return}
+ if(hState.pinch){if(down)pMove(pt,arMv(pt))}
+ else if(ar.phase==='edit'){const c=cellOf(pt);if(String(c)!==String(hover)){hover=c;updateHover()}}}
+function handRelease(){hState.pinch=false;hcur.classList.remove('pinch');if(down)pUp();hover=null;updateHover()}
+$('#arHand').onclick=()=>{if(!ar)return;
+ if(!ar.session.enabledFeatures?.includes('camera-access')){say('この端末のChromeはカメラ映像の読み取りに対応していないため、指での操作は使えません',true);setTimeout(()=>say(''),5000);return}
+ handOn=!handOn;updHandBtn();if(handOn)loadHands();else{hcur.style.display='none';if(hState.pinch)handRelease()}};
 async function arSupported(){try{return !!navigator.xr&&await navigator.xr.isSessionSupported('immersive-ar')}catch(e){return false}}
 async function enterAR(){
  if(!await arSupported()){say(/iP(hone|ad|od)/.test(navigator.userAgent)||(navigator.platform==='MacIntel'&&navigator.maxTouchPoints>1)?'iPhone・iPadのブラウザはWebのAR（WebXR）にまだ対応していません。AndroidのChromeで開いてください':'この端末・ブラウザはARに対応していません。AndroidのChromeで開いてください',true);setTimeout(()=>say(''),5000);return}
  let session;
- try{session=await navigator.xr.requestSession('immersive-ar',{requiredFeatures:['hit-test'],optionalFeatures:['dom-overlay'],domOverlay:{root:$('#ui')}})}
+ try{session=await navigator.xr.requestSession('immersive-ar',{requiredFeatures:['hit-test'],optionalFeatures:['dom-overlay','camera-access'],domOverlay:{root:$('#ui')}})}
  catch(e){say('ARを開始できませんでした: '+e.message,true);return}
  renderer.xr.setReferenceSpaceType('local');await renderer.xr.setSession(session);
  const hitSrc=await session.requestHitTestSource({space:await session.requestReferenceSpace('viewer')});
  ar={session,hitSrc,phase:'place',bg:scene.background};scene.background=null;world.visible=false;arLook(true);
  document.body.classList.add('ar');drag=null;down=null;hover=null;sel=0;sync(false);
- session.addEventListener('end',()=>{ar.hitSrc.cancel?.();arLook(false);scene.background=ar.bg;ar=null;reticle.visible=false;
+ session.addEventListener('end',()=>{ar.hitSrc.cancel?.();handOn=false;updHandBtn();hcur.style.display='none';hState.pinch=false;camBind=null;camFb=smallFb=null;HW=HH=0;arLook(false);scene.background=ar.bg;ar=null;reticle.visible=false;
   world.position.set(0,0,0);world.rotation.set(0,0,0);world.scale.setScalar(1);world.visible=true;
   arShadow(1);
   document.body.classList.remove('ar');drag=null;down=null;hover=null;resize();sync(false)})}
