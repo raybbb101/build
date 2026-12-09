@@ -1,5 +1,5 @@
 // オフラインでも遊べるように、ゲーム本体・モデル・three.js を端末に保存する
-const CACHE='hakoniwa-v5';
+const CACHE='hakoniwa-v6';
 const T='https://cdn.jsdelivr.net/npm/three@0.170.0/';
 const PRE=['./','index.html','manifest.webmanifest','icons/icon-192.png','icons/icon-512.png',
  ...['grass_ground','rock_boulder','rock_crag','rock_stones','bush','flowers','lake'].map(f=>`models/${f}.glb`),
